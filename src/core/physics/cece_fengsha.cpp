@@ -547,7 +547,12 @@ void FengshaScheme::Run(CeceImportState& import_state, CeceExportState& export_s
             double clay_val = clay(i, j, 0);
             double sand_val = sand(i, j, 0);
             double rdrag_val = rdrag(i, j, 0);
-            if (clay_val < 0.0 || sand_val < 0.0 || rdrag_val < 0.0) return;
+            // rdrag = 0 means the drag partition diverts all stress from the soil, i.e. no
+            // emission; it is also a divisor in the Webb branch below (u_*t = u_*ft / F_eff).
+            if (clay_val < 0.0 || sand_val < 0.0 || rdrag_val <= 0.0) return;
+            // A zero threshold is a fill value, not a threshold: u_*it = 0 makes the Webb
+            // branch's u_*t / u_* ratio 0/0 and would emit an unbounded flux. Treat as no emission.
+            if (uthrs(i, j, 0) <= 0.0) return;
 
             // Bare-soil fraction f_bare (CTSM Eq. 2.31.14):
             //   f_bare = (1 - f_lake)(1 - f_sno)(1 - f_v) * w_liq / (w_liq + w_ice)
@@ -567,6 +572,12 @@ void FengshaScheme::Run(CeceImportState& import_state, CeceExportState& export_s
                            Kokkos::max(0.0, Kokkos::min(1.0, 1.0 - fveg));
             }
             if (fracland <= 0.0) return;
+
+            // No wind, no saltation. The Webb branch below forms u_*t / u_*, so a calm land cell
+            // (u_* = 0, which GFS FRICV does report over some land) with a zeroed threshold would
+            // evaluate 0/0 and carry NaN into `total_emissions`; the `<= 0.0` test after it does
+            // not catch NaN, and the export-state finiteness check then rejects the whole step.
+            if (ustar(i, j, 0) <= 0.0) return;
 
             // Drag-partition-adjusted soil-surface friction velocity
             // u_*s = u_* F_eff (CTSM Eq. 2.31.16).

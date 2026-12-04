@@ -8,9 +8,9 @@
 # CASE_LEADS environment variables the launcher used to export. timestep_seconds is the
 # dt of the single Model.step per lead.
 driver:
-  start_time: "2026-11-03T12:00:00"   # f000 valid time of the recorded cycle
-  end_time: "2026-11-04T00:00:00"     # +12 h: the longest lead (f012) fits inside the run
-  timestep_seconds: 3600              # one 1-hour step per lead
+  start_time: "2026-07-01T00:00:00"   # first valid time of the month
+  end_time: "2026-07-31T21:00:00"     # +3 hourly: 248 samples for July
+  timestep_seconds: 10800             # 3-hourly; the off-hours come from f003, not a 03z cycle
 
 physics_schemes:
   - name: fengsha

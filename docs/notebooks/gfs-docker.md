@@ -9,17 +9,24 @@ image on Apple silicon; the launcher is [gfs-docker.sh](./gfs-docker.sh).
 ## What the path does
 
 1. GRIB2 files for the forecast cycle are downloaded once and cached in the `/cache/gfs` named
-   volume, by the notebook itself (§2 calls `gfs_docker_data.ensure_gribs`). The cycle is *not* a
+   volume, by the notebook itself (§2 calls `gfs_docker_data.load_gfs`). The cycle is *not* a
    launcher flag or an environment variable: it is the `driver:` block of
    [fengsha_gfs_kok.yaml](./fengsha_gfs_kok.yaml) and [fengsha_gfs_webb.yaml](./fengsha_gfs_webb.yaml)
    (`start_time`, `end_time`, `timestep_seconds`), which must stay identical — the launcher's
-   `PROBE` stage and the notebook both assert it. Changing the cycle means editing `start_time` /
-   `end_time` in **both** files, plus `leads` in the notebook's `CASE`. The recorded case is
-   20261103 t12z, leads 0, 3, 6, 12, so the committed notebook outputs stay reproducible.
+   `PROBE` stage and the notebook both assert it. Every 3-hourly valid time in that window becomes
+   one sample, expressed as the `(cycle, lead)` that produces it: GFS only publishes 00/06/12/18 UTC
+   (03/09/15/21 return 404), so 03 UTC is 00z `f003`. The committed case is **July 2026, 3-hourly**
+   — 248 samples — and widening or narrowing it is a YAML edit plus, if the new window introduces a
+   lead the notebook excludes, `leads` in the notebook's `CASE`.
+   The resolution is `CASE["product"]`: `pgrb2.0p25` (721×1440, ~506 MB per lead) is the default,
+   `pgrb2.1p00` (181×360, ~42 MB) remains selectable and is what the container-sized figures in the
+   commit history were produced with.
 2. [MONETIO](https://github.com/noaa-oar-arl/monetio)'s `gfsreader` (via `grib2io`) decodes
    them into xarray. MONETIO itself is a pinned git checkout (`67b1071e`, from
    `tests/data/interfaces/compatibility-lock.json`), installed `pip --no-deps` inside the
-   env so it cannot upgrade numpy under the compiled bindings.
+   env so it cannot upgrade numpy under the compiled bindings. The decoded cubes are then written
+   to a local **Icechunk** store, so the 15 s-per-file decode is paid once rather than on every run
+   (see [Decoded-data cache](#decoded-data-cache)).
 3. Two NESDIS dust-source climatologies on a 0.1° (~10 km) grid — `uthres` and `uthres_sg` for
    threshold velocity, plus clay/sand/silt, snow, frozen-soil, lakes — are aligned onto the 1°
    GFS grid with `axis-regrid`'s `regrid_rectilinear`, `method="nearest"`. Nearest is *not*
@@ -77,6 +84,36 @@ Apple silicon from measured runs:
 
 End-to-end warm `--nb` reruns take ≈ 18 s wall clock (measured). `--reset` (drops both volumes)
 exercises the whole cold path again; a full cold on a fresh machine runs ≈ 11 min.
+
+## Decoded-data cache
+
+A 0.25-degree GRIB is ~506 MB and costs ~15 s to decode, and July at 3-hourly is 248 of them, so
+the decode is cached. `gfs_docker_data.load_gfs` writes the two MONETIO cubes (surface, soil) as
+sub-groups of one **Icechunk** store per `(product, cycle, lead)`:
+
+```
+$CACHE/icechunk/pgrb2.0p25/20260701/00/f000.icechunk/   # groups: surface, soil
+```
+
+Measured on Gaea C6 for one 0.25-degree file:
+
+| Path | Time |
+|---|---|
+| GRIB decode + store write (cold) | ≈ 15.7 s |
+| Icechunk open (warm) | ≈ 0.04 s |
+| store size vs GRIB | 0.03 GB vs 0.51 GB |
+
+The store keeps `validDate`/`leadTime` as coordinates, because §2 asserts on them, and the values
+round-trip bit-exactly. Two behaviours worth knowing:
+
+* writes go to `<store>.part` and are renamed on success, so a killed run cannot leave a truncated
+  store that poisons later runs;
+* a store that fails to open is reported and rebuilt from the GRIB instead of raising, so a
+  month-long sweep is restartable.
+
+Deleting `$CACHE/icechunk` is always safe — it is derived data. Local-filesystem Icechunk storage
+warns that it is not safe for *concurrent* commits; this path writes one store per file from a
+single process, so the warning does not apply here.
 
 ## Environment variables you might want
 
